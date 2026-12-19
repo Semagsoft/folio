@@ -3347,6 +3347,10 @@ private slots:
         write(data.filePath("outside/keep.txt"), "keep");
         write(trash + "/info/box.trashinfo", "[Trash Info]\nPath=" + data.filePath("box").toUtf8() + "\n");
         QVERIFY(QFile::link(data.filePath("outside"), trash + "/files/box/link"));
+        // The folder the link leads to is private, and stays so: opening it
+        // without following links means its permissions are never changed.
+        const auto privateFolder = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+        QVERIFY(QFile::setPermissions(data.filePath("outside"), privateFolder));
         const auto readOnly = QFile::ReadOwner | QFile::ExeOwner;
         const auto unlock = qScopeGuard([&] {
             for (const QString &folder : {trash + "/files/box", trash + "/files/box/inner", trash + "/files/box/inner/deep"})
@@ -3356,10 +3360,15 @@ private slots:
         QVERIFY(QFile::setPermissions(trash + "/files/box/inner", readOnly));
         QVERIFY(QFile::setPermissions(trash + "/files/box", readOnly));
 
-        QCOMPARE(FileOps::emptyTrashDir(trash), 1);
+        int failed = 0;
+        QCOMPARE(FileOps::emptyTrashDir(trash, nullptr, &failed), 1);
+        QCOMPARE(failed, 0);
         QVERIFY(QDir(trash + "/files").isEmpty());
         QVERIFY(!QFile::exists(trash + "/info/box.trashinfo"));
         QVERIFY(QFile::exists(data.filePath("outside/keep.txt")));
+        struct stat outsideMode;
+        QVERIFY(::stat(QFile::encodeName(data.filePath("outside")).constData(), &outsideMode) == 0);
+        QCOMPARE(outsideMode.st_mode & 0777, mode_t(0700));
     }
 
     void emptyTrashSaysWhatCouldntGo()
@@ -3379,6 +3388,12 @@ private slots:
         const auto locked = QFile::ReadOwner | QFile::ExeOwner;
         const auto unlock = qScopeGuard([&] { QFile::setPermissions(trash + "/files", locked | QFile::WriteOwner); });
         QVERIFY(QFile::setPermissions(trash + "/files", locked));
+
+        // The failures are the items actually tried and kept, counted as
+        // they're tried: nothing is left to a snapshot taken beforehand.
+        int failedCount = 0;
+        QCOMPARE(FileOps::emptyTrashDir(trash, nullptr, &failedCount), 0);
+        QCOMPARE(failedCount, 2);
 
         FileOps ops;
         QSignalSpy notice(&ops, &FileOps::notice), failed(&ops, &FileOps::failed);
