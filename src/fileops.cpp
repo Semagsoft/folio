@@ -2047,10 +2047,29 @@ QString FileOps::restoreOne(const QString &trashedPath, QString *error, Job *job
     return destination;
 }
 
+// A folder that's going for good gives up its contents before it goes, and
+// nothing can be taken out of a folder its owner can't write to. Trashing
+// only renames, so a read-only folder arrives in the trash read-only and
+// would sit there forever: give the folders back their owner's read, write
+// and execute, top down so each can be listed. What's not the owner's to
+// chmod stays as it is, and deleting it fails as it did.
+static void makeRemovable(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isDir() || info.isSymLink())
+        return;
+    const auto owner = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+    if ((info.permissions() & owner) != owner)
+        QFile::setPermissions(path, info.permissions() | owner);
+    for (const QFileInfo &entry : QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+        makeRemovable(entry.absoluteFilePath());
+}
+
 bool FileOps::deleteTrashed(const QString &trashedPath) {
     const QFileInfo item(trashedPath);
-    const bool removed = item.isDir() && !item.isSymLink() ? QDir(trashedPath).removeRecursively()
-                                                           : QFile::remove(trashedPath);
+    const bool folder = item.isDir() && !item.isSymLink();
+    if (folder)
+        makeRemovable(trashedPath);
+    const bool removed = folder ? QDir(trashedPath).removeRecursively() : QFile::remove(trashedPath);
     // The note goes once its item is gone, so what's left can be restored.
     if (const QString note = infoFileFor(trashedPath); removed && !note.isEmpty())
         QFile::remove(note);
@@ -2182,6 +2201,8 @@ void FileOps::emptyTrash() {
         [this](int count, const Job &job) {
             if (job.cancelled)
                 sayStopped(job);
+            else if (count < job.total)
+                emit failed(tr("Couldn't delete %Ln items.", "", job.total - count));
             else
                 emit notice(tr("Emptied the trash: %Ln items deleted.", "", count));
         });
