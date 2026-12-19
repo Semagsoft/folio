@@ -3347,15 +3347,13 @@ private slots:
         write(data.filePath("outside/keep.txt"), "keep");
         write(trash + "/info/box.trashinfo", "[Trash Info]\nPath=" + data.filePath("box").toUtf8() + "\n");
         QVERIFY(QFile::link(data.filePath("outside"), trash + "/files/box/link"));
-        // The folder the link leads to is private, and stays so: opening it
-        // without following links means its permissions are never changed.
-        const auto privateFolder = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
-        QVERIFY(QFile::setPermissions(data.filePath("outside"), privateFolder));
         const auto readOnly = QFile::ReadOwner | QFile::ExeOwner;
         const auto unlock = qScopeGuard([&] {
-            for (const QString &folder : {trash + "/files/box", trash + "/files/box/inner", trash + "/files/box/inner/deep"})
+            for (const QString &folder : {trash + "/files/box", trash + "/files/box/inner", trash + "/files/box/inner/deep", data.filePath("outside")})
                 QFile::setPermissions(folder, readOnly | QFile::WriteOwner);
         });
+        // The target would gain owner write permission if the walk followed the link.
+        QVERIFY(QFile::setPermissions(data.filePath("outside"), readOnly));
         QVERIFY(QFile::setPermissions(trash + "/files/box/inner/deep", QFile::Permissions()));
         QVERIFY(QFile::setPermissions(trash + "/files/box/inner", readOnly));
         QVERIFY(QFile::setPermissions(trash + "/files/box", readOnly));
@@ -3368,7 +3366,7 @@ private slots:
         QVERIFY(QFile::exists(data.filePath("outside/keep.txt")));
         struct stat outsideMode;
         QVERIFY(::stat(QFile::encodeName(data.filePath("outside")).constData(), &outsideMode) == 0);
-        QCOMPARE(outsideMode.st_mode & 0777, mode_t(0700));
+        QCOMPARE(outsideMode.st_mode & 0777, mode_t(0500));
     }
 
     void emptyTrashSaysWhatCouldntGo()
