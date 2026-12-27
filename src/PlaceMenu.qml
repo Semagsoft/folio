@@ -39,6 +39,7 @@ FolioMenu {
     }
     // No keys said: Ctrl+Alt+Return works in the files, not from here.
     FolioMenuItem {
+        shown: !chooser
         text: qsTr("Open in Split View")
         onTriggered: menu.openInSplitRequested(menu.place.path)
     }

@@ -1542,8 +1542,7 @@ private slots:
         Places places(home.path());
         engine.rootContext()->setContextProperty("places", &places);
         engine.rootContext()->setContextProperty("translator", QVariantMap{{"language", "en"}});
-        QQmlComponent component(&engine);
-        component.setData(R"(
+        const char *hostData = R"(
             import QtQuick
             Window {
                 id: root
@@ -1605,7 +1604,9 @@ private slots:
                     return found
                 }
             }
-        )", QUrl::fromLocalFile(sourceFolder() + "/SplitViewMenuTest.qml"));
+        )";
+        QQmlComponent component(&engine);
+        component.setData(hostData, QUrl::fromLocalFile(sourceFolder() + "/SplitViewMenuTest.qml"));
         std::unique_ptr<QObject> window(component.create());
         QVERIFY2(window, qPrintable(component.errorString()));
 
@@ -1641,6 +1642,35 @@ private slots:
                                   Q_ARG(QVariant, home.filePath("sub")));
         QVERIFY(found.toBool());
         QCOMPARE(window->property("askedPlace").toString(), home.filePath("sub"));
+
+        // In a file chooser neither menu offers it: the chooser's sidebar
+        // is the same one, but a chooser has no second pane to open into.
+        QObject chooserObject;
+        QQmlEngine chooserEngine;
+        chooserEngine.rootContext()->setContextProperty("backend", &backend);
+        chooserEngine.rootContext()->setContextProperty("chooser", &chooserObject);
+        chooserEngine.rootContext()->setContextProperty("theme", &theme);
+        chooserEngine.rootContext()->setContextProperty("fileOps", &fileOps);
+        chooserEngine.rootContext()->setContextProperty("plugins", &plugins);
+        chooserEngine.rootContext()->setContextProperty("places", &places);
+        chooserEngine.rootContext()->setContextProperty("translator", QVariantMap{{"language", "en"}});
+        QQmlComponent chooserComponent(&chooserEngine);
+        chooserComponent.setData(hostData, QUrl::fromLocalFile(sourceFolder() + "/SplitViewChooserMenuTest.qml"));
+        std::unique_ptr<QObject> chooserWindow(chooserComponent.create());
+        QVERIFY2(chooserWindow, qPrintable(chooserComponent.errorString()));
+
+        QVariant shown;
+        QMetaObject::invokeMethod(chooserWindow.get(), "placeEntries", Q_RETURN_ARG(QVariant, shown),
+                                  Q_ARG(QVariant, home.filePath("sub")));
+        QVERIFY(!shown.toStringList().contains("Open in Split View"));
+        QMetaObject::invokeMethod(chooserWindow.get(), "entries", Q_RETURN_ARG(QVariant, shown),
+                                  Q_ARG(QVariant, target(home.filePath("sub"), true)),
+                                  Q_ARG(QVariant, home.path()));
+        QVERIFY(!shown.toStringList().contains("Open in Split View"));
+        QMetaObject::invokeMethod(chooserWindow.get(), "triggerPlace", Q_RETURN_ARG(QVariant, found),
+                                  Q_ARG(QVariant, home.filePath("sub")));
+        QVERIFY(!found.toBool());
+        QVERIFY(chooserWindow->property("askedPlace").toString().isEmpty());
     }
 
     void openFolderInSplitView()
@@ -1659,11 +1689,23 @@ private slots:
         const auto currentPath = [](QQuickItem *pane) {
             return pane->property("current").toMap().value("path").toString();
         };
-        // Unsplit: Ctrl+Alt+Return on sub opens it in a new right pane.
+        // With a file and the folder both selected, ending on the folder,
+        // Ctrl+Alt+Return does nothing: a selection has no pane to open.
         QMetaObject::invokeMethod(f.leftPane, "focusView");
         QTRY_COMPARE(currentPath(f.leftPane), dir.filePath("alpha.txt"));
-        QTest::keyClick(f.window, Qt::Key_Down);
+        QTest::keyClick(f.window, Qt::Key_Down, Qt::ShiftModifier);
         QTRY_COMPARE(currentPath(f.leftPane), dir.filePath("sub"));
+        QTRY_COMPARE(f.leftBackend->folder()->selectedCount(), 2);
+        QTest::keyClick(f.window, Qt::Key_Return, Qt::ControlModifier | Qt::AltModifier);
+        QTest::qWait(100);
+        QVERIFY(!f.window->property("split").toBool());
+        QCOMPARE(f.leftBackend->path(), dir.path());
+        // Escape narrows the selection back to the cursor alone.
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        QTRY_COMPARE(f.leftBackend->folder()->selectedCount(), 1);
+        QTRY_COMPARE(currentPath(f.leftPane), dir.filePath("sub"));
+
+        // Unsplit: Ctrl+Alt+Return on sub opens it in a new right pane.
         QTest::keyClick(f.window, Qt::Key_Return, Qt::ControlModifier | Qt::AltModifier);
         QTRY_VERIFY(f.window->property("split").toBool());
         auto *rightPane = f.window->property("rightPane").value<QQuickItem *>();
